@@ -1,4 +1,5 @@
 import type { Post } from '@/hooks/usePosts';
+import { derivedSeed, seededSample, seededShuffle } from '@/lib/feedShuffle';
 
 /**
  * Разбор ленты трендов на тематические полки.
@@ -11,6 +12,12 @@ import type { Post } from '@/hooks/usePosts';
  *
  * Группы вычисляются из данных, а не из захардкоженного списка: бекенд не
  * отдаёт категорий, но у поста есть модель, название-тема и состав медиа.
+ *
+ * Состав и порядок полок рандомизируются по сиду запуска (lib/feedShuffle.ts):
+ * бекенд отдаёт посты в стабильном порядке, поэтому раньше при каждом заходе
+ * были ровно те же полки с теми же двенадцатью карточками — раздел выглядел
+ * мёртвым до появления нового контента. Сид один на сеанс, так что внутри
+ * захода ничего не «прыгает».
  */
 
 export type PostGroup = {
@@ -33,6 +40,13 @@ const RAIL_SIZE = 12;
 /** Ограничение на число динамических полок, чтобы главная не стала бесконечной. */
 const MAX_MODEL_RAILS = 4;
 const MAX_THEME_RAILS = 5;
+/**
+ * Из скольких подходящих полок выбираем те MAX_*_RAILS, что покажем.
+ * Раньше брались строго самые крупные по количеству постов — и это всегда были
+ * одни и те же нейросети и темы. Теперь берём случайные из широкого топа.
+ */
+const MODEL_RAIL_POOL = MAX_MODEL_RAILS * 3;
+const THEME_RAIL_POOL = MAX_THEME_RAILS * 3;
 
 type PostWithMeta = Post & { name?: string; tag?: string | null };
 
@@ -104,50 +118,102 @@ function byCountDesc<T>(map: Map<string, T[]>): Array<[string, T[]]> {
 
 export function buildPostGroups(
   posts: Post[],
-  labels: GroupLabels
+  labels: GroupLabels,
+  /**
+   * Сид рандомизации. Без него функция работает по-старому, детерминированно —
+   * это нужно там, где стабильность важнее новизны.
+   */
+  seed?: number
 ): PostGroup[] {
   if (!posts.length) return [];
 
-  const groups: PostGroup[] = [];
-  const push = (id: string, title: string, items: Post[]) => {
-    if (items.length < MIN_GROUP_SIZE) return;
-    groups.push({ id, title, posts: items.slice(0, RAIL_SIZE) });
+  const salt = (name: string) => (seed ? derivedSeed(seed, name) : undefined);
+
+  /** Случайные RAIL_SIZE из первых 2×RAIL_SIZE — новизна без ухода в хвост. */
+  const pickPosts = (items: Post[], id: string) => {
+    const s = salt(id);
+    return s
+      ? seededSample(items, RAIL_SIZE, s, RAIL_SIZE * 2)
+      : items.slice(0, RAIL_SIZE);
   };
 
-  // 1. Популярное — сортировка по лайкам, а не по дате.
-  push(
-    'popular',
-    labels.popular,
-    posts.filter((p) => (p.likes ?? 0) > 0).sort((a, b) => b.likes - a.likes)
+  const build = (id: string, title: string, items: Post[]): PostGroup | null =>
+    items.length < MIN_GROUP_SIZE ? null : { id, title, posts: pickPosts(items, id) };
+
+  // Базовый пул тоже перемешиваем: у «Видео» и «Под своё фото» нет своей
+  // сортировки, и без этого они всегда начинались с одних и тех же постов.
+  const poolSalt = salt('pool');
+  const pool = poolSalt ? seededShuffle(posts, poolSalt) : posts;
+
+  // Базовые полки — всегда сверху и в этом порядке: «Популярное» это самый
+  // сильный контент, и уводить его вниз ради новизны смысла нет.
+  const base = [
+    // Популярное сортируем по лайкам, а не по дате; рандом выбирает из топа.
+    build(
+      'popular',
+      labels.popular,
+      posts.filter((p) => (p.likes ?? 0) > 0).sort((a, b) => b.likes - a.likes)
+    ),
+    // Видео — самый заметный по вау-эффекту формат, его прячет общий грид.
+    build('video', labels.video, pool.filter(isVideoPost)),
+    // Шаблоны под своё фото — вход с наименьшим порогом.
+    build('photo', labels.photo, pool.filter(needsUserPhoto)),
+  ];
+
+  // Тематические полки: по нейросетям (Nano Banana, Seedance…) и по названиям
+  // трендов (Селфи, Портрет…).
+  const dynamic = [
+    ...railCandidates(
+      groupBy(pool, modelKey),
+      MAX_MODEL_RAILS,
+      MODEL_RAIL_POOL,
+      salt('models')
+    ).map(([name, items]) => build(`model:${name}`, name, items)),
+    ...railCandidates(
+      groupBy(pool, themeKey),
+      MAX_THEME_RAILS,
+      THEME_RAIL_POOL,
+      salt('themes')
+    ).map(([name, items]) => build(`theme:${name}`, name, items)),
+  ].filter((g): g is PostGroup => g !== null);
+
+  const orderSalt = salt('order');
+  return [
+    ...base.filter((g): g is PostGroup => g !== null),
+    // Порядок тематических полок тасуем: иначе «Nano Banana → Seedance →
+    // Селфи» запоминается с первого захода.
+    ...(orderSalt ? seededShuffle(dynamic, orderSalt) : dynamic),
+  ];
+}
+
+function groupBy(
+  posts: Post[],
+  key: (post: Post) => string | null
+): Map<string, Post[]> {
+  const map = new Map<string, Post[]>();
+  for (const post of posts) {
+    const k = key(post);
+    if (!k) continue;
+    const list = map.get(k);
+    if (list) list.push(post);
+    else map.set(k, [post]);
+  }
+  return map;
+}
+
+/**
+ * Какие тематические полки показать: сначала отбираем достаточно наполненные и
+ * самые крупные, затем случайные из них — чтобы это были не всегда одни и те же.
+ */
+function railCandidates(
+  map: Map<string, Post[]>,
+  limit: number,
+  poolSize: number,
+  seed?: number
+): Array<[string, Post[]]> {
+  const eligible = byCountDesc(map).filter(
+    ([, items]) => items.length >= MIN_GROUP_SIZE
   );
-
-  // 2. Видео — самый заметный по вау-эффекту формат, его прячет общий грид.
-  push('video', labels.video, posts.filter(isVideoPost));
-
-  // 3. Шаблоны под своё фото — вход с наименьшим порогом.
-  push('photo', labels.photo, posts.filter(needsUserPhoto));
-
-  // 4. По нейросетям: Nano Banana, Seedream, Kling…
-  const byModel = new Map<string, Post[]>();
-  for (const post of posts) {
-    const key = modelKey(post);
-    if (!key) continue;
-    byModel.set(key, [...(byModel.get(key) ?? []), post]);
-  }
-  for (const [name, items] of byCountDesc(byModel).slice(0, MAX_MODEL_RAILS)) {
-    push(`model:${name}`, name, items);
-  }
-
-  // 5. По темам: Селфи, Портрет, Уличное…
-  const byTheme = new Map<string, Post[]>();
-  for (const post of posts) {
-    const key = themeKey(post);
-    if (!key) continue;
-    byTheme.set(key, [...(byTheme.get(key) ?? []), post]);
-  }
-  for (const [name, items] of byCountDesc(byTheme).slice(0, MAX_THEME_RAILS)) {
-    push(`theme:${name}`, name, items);
-  }
-
-  return groups;
+  if (!seed) return eligible.slice(0, limit);
+  return seededShuffle(eligible.slice(0, poolSize), seed).slice(0, limit);
 }

@@ -6,272 +6,31 @@ import { useTranslations } from 'next-intl';
 import {
   ArrowUpRight,
   Heart,
-  ImageIcon,
   Loader2,
-  Music,
-  PenLine,
   Plus,
   RotateCw,
   Sparkles,
-  Video,
   Zap,
 } from 'lucide-react';
 import { useUser } from '@/hooks/useUser';
 import { useBalance } from '@/hooks/useBalance';
 import { useAIModels } from '@/hooks/useModels';
 import { usePaymentLink } from '@/hooks/useApiExtras';
-import { useInfinitePosts, useLikePost, usePosts } from '@/hooks/usePosts';
+import { useInfinitePosts, useLikePost, useShelfPosts } from '@/hooks/usePosts';
 import type { Post } from '@/hooks/usePosts';
 import { buildPostGroups } from '@/lib/postGroups';
 import { PromoBanners } from '@/components/home/PromoBanners';
 import { TrendRail } from '@/components/home/TrendRail';
+import { CreateCategories } from '@/components/home/CreateCategories';
+import { PostMedia } from '@/components/shared/PostMedia';
+import { feedSeed } from '@/lib/feedShuffle';
 import { resolvePostMedia } from '@/lib/media';
 import { cn } from '@/lib/utils';
 import { useHaptic } from '@/hooks/useHaptic';
-import { SmartImage } from '@/components/shared/SmartImage';
-import { SmartVideo } from '@/components/shared/SmartVideo';
 
-type NamedPost = {
-  name?: string;
-  inputs?: { text?: string | null };
-};
-
-const glass = {
-  thin: 'bg-white/[.06] backdrop-blur-xl border border-white/[.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]',
-  card: 'bg-white/[.055] backdrop-blur-2xl border border-white/[.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_20px_rgba(0,0,0,0.25)]',
-  tab: 'bg-white/[.05] border border-white/[.08]',
-  activeTab:
-    'bg-cyan-400/15 border border-cyan-400/25 text-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.18)]',
-};
-
-const categories = [
-  {
-    key: 'text',
-    icon: PenLine,
-    href: '/generate?cat=text',
-    gradient: 'from-sky-400/30 via-cyan-300/15 to-transparent',
-    glow: 'rgba(34,211,238,0.18)',
-  },
-  {
-    key: 'image',
-    icon: ImageIcon,
-    href: '/generate?cat=image',
-    gradient: 'from-emerald-400/25 via-cyan-300/12 to-transparent',
-    glow: 'rgba(52,211,153,0.18)',
-  },
-  {
-    key: 'video',
-    icon: Video,
-    href: '/generate?cat=video',
-    gradient: 'from-violet-400/25 via-sky-400/12 to-transparent',
-    glow: 'rgba(139,92,246,0.18)',
-  },
-  {
-    key: 'music',
-    icon: Music,
-    href: '/generate?cat=audio',
-    gradient: 'from-rose-400/22 via-pink-300/10 to-transparent',
-    glow: 'rgba(251,113,133,0.18)',
-  },
-] as const;
-
-const marqueeItems = [
-  'marqueeText',
-  'marqueeImage',
-  'marqueeVideo',
-  'marqueeMusic',
-] as const;
-
-type CategoryItem = (typeof categories)[number];
-
-function SoundWaves() {
-  const bars = Array.from({ length: 26 });
-  return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-[3px] opacity-40">
-      {bars.map((_, i) => (
-        <span
-          key={i}
-          className="h-8 w-1 origin-center rounded-full bg-gradient-to-t from-rose-400 to-pink-200 animate-[soundwave_1.1s_ease-in-out_infinite]"
-          style={{ animationDelay: `${(i % 9) * 0.11}s` }}
-        />
-      ))}
-    </div>
-  );
-}
-
-function CategoryBackground({
-  catKey,
-  photos,
-  videoUrl,
-  t,
-}: {
-  catKey: CategoryItem['key'];
-  photos: string[];
-  videoUrl?: string;
-  t: ReturnType<typeof useTranslations>;
-}) {
-  if (catKey === 'video' && videoUrl) {
-    return (
-      <SmartVideo
-        src={videoUrl}
-        active
-        className="absolute inset-0 h-full w-full opacity-45"
-        ctx={{ surface: 'home-category' }}
-      />
-    );
-  }
-
-  if (catKey === 'image' && photos.length > 0) {
-    // Ограничиваем число уникальных картинок (меньше декодов = меньше лага),
-    // ×3 копии нужны для бесшовного marquee (-33.333%).
-    const base = photos.slice(0, 5);
-    const strip = [...base, ...base, ...base];
-    return (
-      <div className="pointer-events-none absolute inset-0 flex flex-col justify-center gap-1.5 opacity-50">
-        <div className="flex w-max gap-1.5 animate-[marquee_26s_linear_infinite]">
-          {strip.map((src, i) => (
-            <img
-              key={i}
-              src={src}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="size-14 rounded-xl object-cover"
-            />
-          ))}
-        </div>
-        <div
-          className="flex w-max gap-1.5 animate-[marquee_34s_linear_infinite]"
-          style={{ animationDirection: 'reverse' }}
-        >
-          {strip.map((src, i) => (
-            <img
-              key={i}
-              src={src}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              className="size-14 rounded-xl object-cover"
-            />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (catKey === 'text') {
-    const words = [
-      t('marqueeText'),
-      t('marqueeImage'),
-      t('marqueeVideo'),
-      t('marqueeMusic'),
-    ];
-    const strip = [...words, ...words, ...words];
-    const rows = [
-      { dur: '24s', reverse: false },
-      { dur: '32s', reverse: true },
-      { dur: '28s', reverse: false },
-    ];
-    return (
-      <div className="pointer-events-none absolute inset-0 flex flex-col justify-center gap-2 opacity-[0.16]">
-        {rows.map((row, ri) => (
-          <div
-            key={ri}
-            className="flex w-max gap-4 whitespace-nowrap"
-            style={{
-              animation: `marquee ${row.dur} linear infinite`,
-              animationDirection: row.reverse ? 'reverse' : 'normal',
-            }}
-          >
-            {strip.map((w, i) => (
-              <span
-                key={i}
-                className="text-[15px] font-black uppercase tracking-tight text-white"
-              >
-                {w}
-              </span>
-            ))}
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  if (catKey === 'music') {
-    return <SoundWaves />;
-  }
-
-  return null;
-}
-
-function CategoryCard({
-  cat,
-  photos,
-  videoUrl,
-  count,
-  t,
-  onSelect,
-}: {
-  cat: CategoryItem;
-  photos: string[];
-  videoUrl?: string;
-  count: number;
-  t: ReturnType<typeof useTranslations>;
-  onSelect: () => void;
-}) {
-  const Icon = cat.icon;
-  return (
-    <button
-      onClick={onSelect}
-      className={cn(
-        'group relative min-h-[160px] overflow-hidden rounded-[26px] border border-white/[0.10] bg-white/[0.06] p-4 text-left',
-        'shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]',
-        'transition-all duration-300 active:scale-[0.97]',
-        'hover:border-white/20'
-      )}
-    >
-      {/* Dynamic background per category */}
-      <CategoryBackground
-        catKey={cat.key}
-        photos={photos}
-        videoUrl={videoUrl}
-        t={t}
-      />
-      {/* Color tint */}
-      <div className={cn('absolute inset-0 bg-gradient-to-br', cat.gradient)} />
-      {/* Readability overlay */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-      {/* Glow spot */}
-      <div
-        className="absolute -top-6 -left-6 h-28 w-28 rounded-full opacity-60 blur-2xl transition-opacity duration-500 group-hover:opacity-90"
-        style={{ background: cat.glow }}
-      />
-      <div className="relative z-10 flex h-full flex-col justify-between">
-        <div className="flex items-start justify-between gap-2">
-          <div className="grid size-12 place-items-center rounded-2xl border border-white/[0.12] bg-black/30 backdrop-blur-2xl">
-            <Icon className="size-5 text-white" />
-          </div>
-          {/* Сколько моделей внутри — видно до перехода в раздел */}
-          {count > 0 && (
-            <span className="rounded-full border border-white/[0.12] bg-black/40 px-2 py-0.5 text-[11px] font-black text-white/60 backdrop-blur-xl">
-              {count}
-            </span>
-          )}
-        </div>
-        <div>
-          <p className="text-[17px] font-black tracking-tight">
-            {t(`cat.${cat.key}.title`)}
-          </p>
-          <p className="mt-1 text-[12px] leading-5 text-white/50">
-            {t(`cat.${cat.key}.subtitle`)}
-          </p>
-        </div>
-      </div>
-    </button>
-  );
-}
+// Категории «что создаём» переехали в components/home/CreateCategories.tsx.
+// Здесь остался только список ключей — по нему считаем модели в разделе.
+const CREATE_CATS = ['text', 'image', 'video', 'music'] as const;
 
 /**
  * Баланс в шапке.
@@ -344,10 +103,10 @@ function LikeButton({
     <button
       onClick={handleClick}
       className={`
-        flex items-center gap-1.5 px-2.5 py-1.5 rounded-full backdrop-blur-md border transition-all duration-200 active:scale-90
+        flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border transition-all duration-200 active:scale-90
         ${liked
           ? 'bg-red-500/20 border-red-500/40 text-red-400'
-          : 'bg-black/40 border-white/10 text-white/50 hover:text-white/80 hover:bg-black/60'
+          : 'bg-black/60 border-white/10 text-white/50 hover:text-white/80 hover:bg-black/60'
         }
       `}
     >
@@ -370,39 +129,58 @@ export const Home = () => {
   const { data: paymentUrl } = usePaymentLink();
   const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } =
     useInfinitePosts({ limit: 12 });
-  const posts = data?.pages.flatMap((page) => page.items) || [];
+  // useMemo обязателен: flatMap отдаёт новый массив на каждый рендер, и без
+  // мемоизации полки и фоны категорий пересобирались бы на каждом проходе.
+  const posts = useMemo(
+    () => data?.pages.flatMap((page) => page.items) ?? [],
+    [data]
+  );
 
-  // Медиа из трендов для анимированных фонов карточек-категорий.
-  const trendMedia = posts.map((p) => resolvePostMedia(p));
-  const photoUrls = trendMedia
-    .filter((m) => m.url && !m.isVideo)
-    .map((m) => m.url as string)
-    .slice(0, 10);
-  const videoUrl = trendMedia.find((m) => m.url && m.isVideo)?.url ?? undefined;
+  // Медиа из трендов для анимированных фонов карточек-категорий: никаких
+  // дополнительных запросов, только те превью, что уже пришли с лентой.
+  const { photoUrls, videoUrl } = useMemo(() => {
+    const media = posts.map((p) => resolvePostMedia(p));
+    return {
+      photoUrls: media
+        .filter((m) => m.url && !m.isVideo)
+        .map((m) => m.url as string)
+        .slice(0, 5),
+      videoUrl: media.find((m) => m.url && m.isVideo)?.url ?? undefined,
+    };
+  }, [posts]);
 
   const userId = userData?.user?.user_id ?? 0;
   const observer = useRef<IntersectionObserver | null>(null);
 
-  // Отдельная выборка под полки: из 12 постов первой страницы ленты
-  // осмысленных групп не собрать, а грузить ради этого всю ленту нельзя.
+  // Отдельная выборка под полки: из 12 постов одной страницы ленты осмысленных
+  // групп не собрать, а грузить ради этого всю ленту нельзя. Хук берёт два
+  // случайных окна выдачи — за счёт этого полки и их состав меняются от захода
+  // к заходу (см. useShelfPosts).
   //
-  // skipUserId обязателен — ровно как в ленте. Без него перехватчик подставляет
-  // в /api/posts текущий user_id, и авторизованному пользователю возвращаются
-  // только его собственные посты: у большинства их нет, выборка приходит
-  // пустой, и полки просто не отрисовываются (в браузере без входа при этом
-  // всё работало — оттого баг и не был виден сразу).
-  const { data: sample } = usePosts({ limit: 60, skipUserId: true });
+  // skipUserId внутри обязателен — ровно как в ленте. Без него перехватчик
+  // подставляет в /api/posts текущий user_id, и авторизованному пользователю
+  // возвращаются только его собственные посты: у большинства их нет, выборка
+  // приходит пустой, и полки просто не отрисовываются (в браузере без входа
+  // при этом всё работало — оттого баг и не был виден сразу).
+  const { data: sample } = useShelfPosts(60);
 
   const groups = useMemo(() => {
     const source = (sample?.items as Post[]) || [];
     // Если выборка ещё не пришла или упала — строим полки из того, что уже
     // загружено лентой. Лучше меньше полок, чем пустая главная.
     const input = source.length ? source : posts;
-    return buildPostGroups(input, {
-      popular: t('groupPopular'),
-      video: t('groupVideo'),
-      photo: t('groupPhoto'),
-    });
+    return buildPostGroups(
+      input,
+      {
+        popular: t('groupPopular'),
+        video: t('groupVideo'),
+        photo: t('groupPhoto'),
+      },
+      // Сид запуска: состав и порядок полок разные при каждом заходе, но
+      // стабильные внутри сеанса — иначе полки перетасовывались бы на каждом
+      // возврате с экрана тренда.
+      feedSeed()
+    );
   }, [sample, posts, t]);
 
   // Число моделей в каждой категории — показываем на плитке, чтобы состав
@@ -412,9 +190,9 @@ export const Home = () => {
   const modelCounts = useMemo(() => {
     const models = allModels || [];
     const counts: Record<string, number> = {};
-    for (const cat of categories) {
-      const modelCat = cat.key === 'music' ? 'audio' : cat.key;
-      counts[cat.key] = models.filter(
+    for (const key of CREATE_CATS) {
+      const modelCat = key === 'music' ? 'audio' : key;
+      counts[key] = models.filter(
         (m) => m.mainCategory === modelCat || m.categories?.includes(modelCat)
       ).length;
     }
@@ -488,23 +266,23 @@ export const Home = () => {
               min-w-0 обязателен: внутри лежит промо-скроллер, а у grid-детей
               min-width по умолчанию auto — без этого широкий трек растягивает
               колонку и весь экран уезжает вправо. */}
-          <div className="min-h-full min-w-0 overflow-hidden rounded-[32px] border border-white/[0.10] bg-white/[0.06] p-6 sm:p-8">
-            <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-400/8 px-3 py-1.5 text-[12px] font-bold text-cyan-200 backdrop-blur-xl">
+          <div className="min-h-full min-w-0 overflow-hidden rounded-[32px] border border-white/[0.10] bg-white/[0.06] p-5 sm:p-8">
+            <div className="mb-4 inline-flex sm:mb-7 items-center gap-2 rounded-full border border-cyan-400/20 bg-cyan-400/8 px-3 py-1.5 text-[12px] font-bold text-cyan-200 backdrop-blur-xl">
               <span className="size-1.5 rounded-full bg-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.9)]" />
               {t('heroKicker')}
             </div>
             {/* Кегль тянется от ширины экрана: фиксированные 42px на узких
                 телефонах вылезали за карточку. */}
-            <h1 className="max-w-[560px] text-[clamp(30px,8.5vw,58px)] font-black leading-[0.96] tracking-tight">
+            <h1 className="max-w-[560px] text-[clamp(28px,7.5vw,58px)] font-black leading-[0.96] tracking-tight">
               {t('heroTitle')}{' '}
               <span className="bg-gradient-to-r from-cyan-200 via-sky-300 to-emerald-300 bg-clip-text text-transparent">
                 {t('heroAccent')}
               </span>
             </h1>
-            <p className="mt-5 max-w-[480px] text-[15px] leading-7 text-white/50 sm:text-[16px]">
+            <p className="mt-3.5 max-w-[480px] text-[14.5px] leading-6 text-white/50 sm:mt-5 sm:text-[16px] sm:leading-7">
               {t('heroSubtitle')}
             </p>
-            <div className="mt-8 flex flex-wrap justify-self-end gap-3">
+            <div className="mt-5 flex flex-wrap justify-self-end gap-3 sm:mt-8">
               <button
                 onClick={() => {
                   haptic.light();
@@ -526,28 +304,17 @@ export const Home = () => {
             {/* Промо-скроллер прямо в герое: веб-версия, партнёрка, лента,
                 пополнение. Раньше об этих возможностях нельзя было узнать,
                 не полазив по меню. */}
-            <div className="mt-8">
+            <div className="mt-6 sm:mt-8">
               <PromoBanners />
             </div>
           </div>
 
           {/* Category 2×2 grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-1 gap-3">
-            {categories.map((cat) => (
-              <CategoryCard
-                key={cat.key}
-                cat={cat}
-                photos={photoUrls}
-                videoUrl={videoUrl}
-                count={modelCounts[cat.key] ?? 0}
-                t={t}
-                onSelect={() => {
-                  haptic.selection();
-                  router.push(cat.href);
-                }}
-              />
-            ))}
-          </div>
+          <CreateCategories
+            photos={photoUrls}
+            videoUrl={videoUrl}
+            modelCounts={modelCounts}
+          />
         </section>
 
         {/* ── С чего начать ────────────────────────────────────────────────
@@ -605,24 +372,10 @@ export const Home = () => {
           </div>
         </section>
 
-        {/* Marquee */}
-        <section className="-mx-5 overflow-hidden py-4">
-          <div className="flex w-max animate-[marquee_30s_linear_infinite] gap-3 px-5">
-            {[...marqueeItems, ...marqueeItems, ...marqueeItems].map(
-              (key, index) => (
-                <span
-                  key={`${key}-${index}`}
-                  className={cn(
-                    'rounded-full border border-white/[0.08] bg-black/25 px-4 py-2 text-[13px] font-bold text-white/45',
-                    glass.activeTab
-                  )}
-                >
-                  {t(key)}
-                </span>
-              )
-            )}
-          </div>
-        </section>
+        {/* Раньше здесь была декоративная бегущая строка с теми же четырьмя
+            подписями, что уже стоят на карточках категорий выше. Полосы она
+            занимала как полноценная секция и отодвигала первую полку
+            контента ниже экрана — убрали. */}
 
         {/* ── Полки по темам ───────────────────────────────────────────────
             Раньше здесь сразу шёл сплошной грид из полутора тысяч постов, в
@@ -670,15 +423,9 @@ export const Home = () => {
                 />
               ))
               : posts.map((post, index) => {
-                const result = post.result as any;
-                const media = result?.media?.[0] || result;
-                const isVideo =
-                  media?.type === 'video' ||
-                  (typeof media?.input === 'string' &&
-                    media.input.includes('.mp4'));
-                const mediaUrl = media?.url || media?.input || result?.url;
+                const { url: mediaUrl, isVideo } = resolvePostMedia(post);
                 const trendName =
-                  (post as any).name || post.inputs?.text || t('trend');
+                  post.name || post.inputs?.text || t('trend');
                 const isLast = index === posts.length - 1;
 
                 return (
@@ -693,31 +440,22 @@ export const Home = () => {
                       }}
                       className="group relative aspect-3/4 rounded-3xl overflow-hidden bg-zinc-900 border border-white/10 transition-all duration-500 hover:scale-[1.02] active:scale-[0.98] hover:border-white/20 hover:shadow-[0_20px_50px_rgba(0,0,0,0.5)] w-full cursor-pointer"
                     >
-                      {/* Media */}
-                      {mediaUrl ? (
-                        isVideo ? (
-                          <SmartVideo
-                            src={mediaUrl}
-                            active
-                            className="absolute inset-0 w-full h-full"
-                            videoClassName="transition-transform duration-700 group-hover:scale-110"
-                            ctx={{ surface: 'home-grid', postId: post.id }}
-                          />
-                        ) : (
-                          <SmartImage
-                            src={mediaUrl}
-                            className="absolute inset-0 w-full h-full"
-                            imgClassName="transition-transform duration-700 group-hover:scale-110"
-                            ctx={{ surface: 'home-grid', postId: post.id }}
-                          />
-                        )
-                      ) : (
-                        <div className="absolute inset-0 flex items-center justify-center bg-white/5">
-                          <span className="text-[40px] animate-pulse">
-                            ✨
-                          </span>
-                        </div>
-                      )}
+                      {/* Media.
+                          active={true} на каждой карточке значило, что все
+                          видимые (и уже прокрученные) ролики играют разом —
+                          десятки mp4 по 0.5–2.7 МБ. PostMedia монтирует медиа
+                          по подходу к экрану и отдаёт право играть только трём
+                          роликам одновременно. */}
+                      <PostMedia
+                        url={mediaUrl}
+                        isVideo={isVideo}
+                        className="absolute inset-0"
+                        mediaClassName="transition-transform duration-700 group-hover:scale-110"
+                        // Первые четыре карточки — первый экран: грузим сразу,
+                        // не дожидаясь пересечения.
+                        eager={index < 4}
+                        ctx={{ surface: 'home-grid', postId: post.id }}
+                      />
 
                       {/* Gradient overlay */}
                       <div className="absolute inset-0 bg-linear-to-t from-neutral-950/90 via-neutral-950/20 to-transparent opacity-80 group-hover:opacity-100 transition-opacity" />
@@ -741,7 +479,7 @@ export const Home = () => {
                         <div className="flex flex-col items-start justify-between gap-2">
                           <span
                             key={post.tag}
-                            className="backdrop-blur-md bg-black/50 border border-white/15 px-2 py-0.5 rounded-full text-[9px] font-black text-white/95 shadow-md uppercase tracking-wider"
+                            className="bg-black/65 border border-white/15 px-2 py-0.5 rounded-full text-[9px] font-black text-white/95 shadow-md uppercase tracking-wider"
                           >
                             {post.tag}
                           </span>

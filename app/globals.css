@@ -410,3 +410,39 @@ video {
   border: var(--glass-border-regular) !important;
   box-shadow: var(--glass-specular), var(--glass-shadow-md) !important;
 }
+
+/* ── Анимации карточек «что создаём» ────────────────────────────────────────
+   Классы animate-[marquee_…] и animate-[soundwave_…] использовались на
+   главной, но самих кейфреймов в проекте не было — фоны карточек стояли
+   неподвижно. Анимируем только transform/scale: они идут в композиторе, без
+   пересчёта раскладки на каждом кадре. */
+
+@keyframes marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  /* Полоса состоит из трёх копий контента, поэтому сдвиг на треть — точка,
+     где картинка совпадает сама с собой и цикл незаметен. */
+  to {
+    transform: translate3d(-33.3333%, 0, 0);
+  }
+}
+
+@keyframes soundwave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* Уважаем системную настройку: постоянное движение на главной — частая
+   причина укачивания, и в мини-аппе от него некуда уйти. */
+@media (prefers-reduced-motion: reduce) {
+  [class*='animate-[marquee'],
+  [class*='animate-[soundwave'] {
+    animation: none !important;
+  }
+}

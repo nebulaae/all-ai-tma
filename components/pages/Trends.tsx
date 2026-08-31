@@ -32,6 +32,7 @@ import { useHaptic } from '@/hooks/useHaptic';
 import { cn, sanitizeMediaUrl } from '@/lib/utils';
 import { SmartImage } from '@/components/shared/SmartImage';
 import { SmartVideo } from '@/components/shared/SmartVideo';
+import { PostMedia } from '@/components/shared/PostMedia';
 import { useInView } from '@/hooks/useInView';
 import { convertMediaToInputs, useGenerateAI } from '@/hooks/useGenerations';
 import { toast } from 'sonner';
@@ -790,32 +791,20 @@ export const TrendCard = memo(({ post }: { post: Post }) => {
         whileTap={{ scale: 0.96 }}
         onClick={onClick}
       >
-        {/* Media */}
-        {mediaUrl ? (
-          isVideo ? (
-            <SmartVideo
-              src={mediaUrl}
-              // В гриде показываем статичный первый кадр (active=true грузит
-              // кадр), но не проигрываем — без лишней нагрузки и чёрных плиток.
-              active
-              autoPlay={false}
-              className="absolute inset-0 w-full h-full"
-              videoClassName="transition-transform duration-700 group-hover:scale-110"
-              ctx={{ surface: 'grid', postId: post.id }}
-            />
-          ) : (
-            <SmartImage
-              src={mediaUrl}
-              className="absolute inset-0 w-full h-full"
-              imgClassName="transition-transform duration-700 group-hover:scale-110"
-              ctx={{ surface: 'grid', postId: post.id }}
-            />
-          )
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-white/5">
-            <span className="text-[32px] animate-pulse">✨</span>
-          </div>
-        )}
+        {/* Media.
+            Статичный первый кадр без проигрывания — как и раньше. Но active
+            ставил preload="auto", то есть каждый ролик в бесконечном гриде
+            качался целиком (0.5–2.7 МБ) ради одного кадра. PostMedia монтирует
+            медиа по подходу к экрану, а playback="off" оставляет только
+            метаданные. */}
+        <PostMedia
+          url={mediaUrl}
+          isVideo={isVideo}
+          playback="off"
+          className="absolute inset-0"
+          mediaClassName="transition-transform duration-700 group-hover:scale-110"
+          ctx={{ surface: 'grid', postId: post.id }}
+        />
 
         {/* Gradient overlay */}
         <div className="absolute inset-0 bg-linear-to-t from-black/90 via-black/20 to-transparent opacity-80 group-hover:opacity-100 transition-opacity" />
